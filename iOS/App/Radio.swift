@@ -29,6 +29,118 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
     private var foundHR = false
     private var incomplete = false
 
+    @Published var rr = IntervalWindow()
+    @Published var battery = "Nicht empfangen"
+    @Published var tentativeBattery = "–"
+    @Published var channels = Set<String>()
+    @Published var helloOK = false
+    @Published var commandStatus = "Warte auf FD4B"
+    @Published var pages = "–"
+    @Published var history = [Sample]()
+    @Published var sensor = "Keine unterstützte Serie"
+    @Published var counts = [String:Int]()
+    @Published var corrupt = 0
+    @Published var busy = false
+    @Published var previewStarted = false
+    private var streams = [String:V5Stream]()
+    private var writer: CBCharacteristic?
+    private var request: V5Request?
+    private var sequence: UInt8 = 0
+    private var timer: DispatchWorkItem?
+    private var seen = Set<String>()
+    private let notifyIDs = ["FD4B0003","FD4B0004","FD4B0005","FD4B0007"]
+
+    private func channel(_ c: CBCharacteristic) -> String? {
+        let id = String(c.uuid.uuidString.prefix(8))
+        guard c.service?.uuid == strap,
+              c.uuid.uuidString == id + "-CCE1-4033-93CE-002D5875F58A" else { return nil }
+        return id
+    }
+
+    private func clearSession() {
+        timer?.cancel()
+        writer = nil
+        streams = [:]
+        channels = []
+        helloOK = false
+        request = nil
+        sequence = 0
+        busy = false
+        previewStarted = false
+        commandStatus = "Warte auf FD4B"
+        battery = "Nicht empfangen"
+        tentativeBattery = "–"
+        rr = IntervalWindow()
+        pages = "–"
+        sensor = "Keine unterstützte Serie"
+        counts = [:]
+        corrupt = 0
+        history = []
+        seen = []
+    }
+
+    var canQuery: Bool {
+        online && !busy && writer != nil && channels.contains("FD4B0003")
+    }
+
+    func send(_ op: V5Request) {
+        guard canQuery, let p = selected, let c = writer, c.properties.contains(.write),
+              op == .hello ? !helloOK : helloOK else { return }
+        if op == .preview {
+            guard !previewStarted, channels.contains("FD4B0005") else { return }
+            previewStarted = true
+        }
+        sequence = op == .hello ? 1 : sequence &+ 1
+        request = op
+        busy = true
+        commandStatus = "Anfrage \(op.rawValue) · warte auf Antwort"
+        log(commandStatus)
+        p.writeValue(op.frame(sequence: sequence), for: c, type: .withResponse)
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.finish("Keine passende Antwort · \(op.rawValue)")
+        }
+        timer = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now()+12, execute: timeout)
+    }
+
+    private func finish(_ message: String) {
+        timer?.cancel()
+        request = nil
+        busy = false
+        commandStatus = message
+        log(message)
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor c: CBCharacteristic, error: Error?) {
+        guard selected === p, c === writer, let error else { return }
+        finish(error.localizedDescription)
+    }
+
+    private func consume(_ body: [UInt8], on id: String) {
+        guard let type = body.first else { return }
+        counts["\(id) · Typ \(type)", default: 0] += 1
+        if let op = request, let reply = Reply(body, request: op, sequence: sequence) {
+            if reply.code == 2 { return }
+            guard reply.code == 1 else {
+                finish("Befehl \(op.rawValue) · Ergebnis \(reply.code)")
+                return
+            }
+            switch op {
+            case .hello: helloOK = true
+            case .battery:
+                tentativeBattery = reply.batteryTenths.map { "\(Double($0)/10) %" } ?? "Format unbekannt"
+            case .range: pages = reply.pages ?? "Format unbekannt"
+            case .preview: break
+            }
+            finish("Antwort \(op.rawValue) · Status 1")
+        }
+        guard let sample = Sample(body) else { return }
+        if let value = sample.sensor { sensor = value }
+        guard type == 47 || type == 52, history.count < 1500,
+              seen.insert(sample.id).inserted else { return }
+        history.append(sample)
+    }
+
     override init() {
         super.init()
         central = CBCentralManager(delegate: self, queue: .main)
@@ -98,6 +210,7 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         status = "Getrennt"
     }
     private func reset() {
+        clearSession()
         deadline?.cancel()
         selected?.delegate = nil
         selected = nil
@@ -159,6 +272,20 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let labels: [(CBCharacteristicProperties,String)] = [(.read,"R"),(.notify,"N"),(.indicate,"I"),(.write,"W"),(.writeWithoutResponse,"W0")]
             let rights = labels.filter { flags.contains($0.0) }.map { $0.1 }.joined(separator:" ")
             gatt.append("\(service.uuid.uuidString) / \(id)  \(rights)")
+            if let key = channel(c) {
+                if key == "FD4B0002", !flags.contains(.write) { commandStatus = "Kein bestätigtes Schreiben über FD4B0002" }
+                if key == "FD4B0002", flags.contains(.write) {
+                    writer = c
+                    commandStatus = "FD4B · manuelle Abfragen"
+                }
+                if notifyIDs.contains(key), flags.contains(.notify) {
+                    p.setNotifyValue(true, for: c)
+                }
+            }
+            if service.uuid.uuidString == "180F", ["2A19","2BED"].contains(id) {
+                if flags.contains(.read) { p.readValue(for: c) }
+                if flags.contains(.notify) || flags.contains(.indicate) { p.setNotifyValue(true, for: c) }
+            }
             if service.uuid.uuidString == "180A", fields[id] != nil, flags.contains(.read) {
                 p.readValue(for: c)
             }
@@ -171,7 +298,12 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         }
     }
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
-        guard selected === p, c.uuid == hr else { return }
+        guard selected === p else { return }
+        if let key = channel(c) {
+            if c.isNotifying { channels.insert(key) } else { channels.remove(key) }
+            log(key + (error?.localizedDescription ?? (c.isNotifying ? " aktiv" : " aus")))
+        }
+        guard c.uuid == hr else { return }
         if !c.isNotifying || error != nil {
             pulse = nil
             feed = error?.localizedDescription ?? "Pulssignal beendet"
@@ -190,8 +322,15 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             let hex = data.prefix(32).map { String(format:"%02X", $0) }.joined(separator:" ")
             log("\(c.uuid) · \(AnalysisProfile.standard.summary(data)) · \(hex)")
         }
-        if c.uuid == hr {
+        if let key = channel(c) {
+            let packets = streams[key, default: V5Stream()].receive(data)
+            corrupt = streams.values.reduce(0) { $0 + $1.rejected }
+            for packet in packets { consume(packet, on: key) }
+        } else if c.service?.uuid.uuidString == "180F", let level = standardBattery(c.uuid.uuidString, Array(data)) {
+            battery = "\(level) % · \(c.uuid.uuidString)"
+        } else if c.uuid == hr {
             pulse = Measurement(data)
+            rr.add(pulse?.intervals ?? [], at: Date())
             last = Date()
             feed = pulse == nil ? "Kontakt oder Datenformat prüfen" : "Live · Bluetooth 2A37"
         } else if let key = fields[c.uuid.uuidString], let value = String(data:data, encoding:.utf8) {

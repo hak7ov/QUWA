@@ -42,6 +42,7 @@ struct QUWAApp: App {
                                 }
                             }
                         }
+                        BandData(radio: radio)
                         Section("Gerät") {
                             ForEach(["Familie","Modell","Firmware","Hardware","Software","Hersteller"], id: \.self) { key in
                                 LabeledContent(key, value: radio.info[key] ?? "Nicht gemeldet")
@@ -73,6 +74,74 @@ struct QUWAApp: App {
     private func rows(_ values: [String]) -> some View {
         ForEach(Array(values.enumerated()), id: \.offset) { item in
             Text(item.element).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+        }
+    }
+}
+
+private struct BandData: View {
+    @ObservedObject var radio: Radio
+    @State private var start = Date().addingTimeInterval(-8*3600)
+    @State private var end = Date()
+
+    var body: some View {
+        Section("Messwerte") {
+            LabeledContent("Akku", value: radio.battery)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let current = radio.last.map { context.date.timeIntervalSince($0) < 6 } ?? false
+                VStack(alignment: .leading) {
+                    Text("HRV · RMSSD aus 2A37")
+                    if current, let value = radio.rr.rmssd {
+                        Text("\(value, specifier: "%.1f") ms · \(radio.rr.values.count) Intervalle")
+                    } else {
+                        Text("Warte auf Intervalle · \(current ? radio.rr.values.count : 0)/30")
+                    }
+                    Text("Lokale Schätzung aus 30–60 Pulsintervallen. Verfügbarkeit unbestätigt.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        Section {
+            Text(radio.commandStatus)
+            Text("Aktiv: " + radio.channels.sorted().joined(separator: ", ")).font(.caption)
+            Button("WHOOP 5.0 · Hello senden") { radio.send(.hello) }
+                .disabled(!radio.canQuery || radio.helloOK)
+            Group {
+                Button("Akku abfragen") { radio.send(.battery) }
+                LabeledContent("Akku · unbestätigt", value: radio.tentativeBattery)
+                Button("Speicherbereich lesen") { radio.send(.range) }
+                Text(radio.pages).font(.caption)
+                Button("Verlauf einmalig anfordern") { radio.send(.preview) }
+                    .disabled(radio.previewStarted || !radio.channels.contains("FD4B0005"))
+            }.disabled(!radio.helloOK || !radio.canQuery)
+        } header: { Text("FD4B · experimentell") }
+        footer: { Text("Nur mit Schreibbestätigung. Keine Löschfreigabe. Die Vorschau kann nach einem Block enden. Daten bleiben bis zur Trennung im Speicher.") }
+        Section("Sensoren und Verlauf · unbestätigt") {
+            Text(radio.sensor)
+            Text("\(radio.history.count) von maximal 1500 Paketen")
+            DisclosureGroup("Letzte 20 Pakete") {
+                ForEach(Array(radio.history.suffix(20).reversed())) { s in
+                    VStack(alignment: .leading) {
+                        Text(s.time.formatted())
+                        Text("K\(s.kind) · Puls-Kandidat: " + (s.candidate.map { String($0) } ?? "–"))
+                    }.font(.caption)
+                }
+            }
+            DisclosureGroup("Schlaffenster · manuelle Auswertung") {
+                DatePicker("Von", selection: $start)
+                DatePicker("Bis", selection: $end)
+                let summary = NightWindow(radio.history, from: start, to: end)
+                Text("\(summary.count) Puls-Kandidaten · Median " + (summary.median.map { String($0) } ?? "–"))
+                Text("Bandzeit als Unixzeit angenommen. Schlafdauer und Phasen sind nicht nachgewiesen.").font(.caption)
+            }
+        }
+        if radio.diagnosis {
+            Section("Paketdiagnose · 5.0 / MG") {
+                Text("Verworfene Header/CRC: \(radio.corrupt)")
+                ForEach(radio.counts.keys.sorted(), id: \.self) { key in
+                    LabeledContent(key, value: String(radio.counts[key] ?? 0))
+                }
+                Text("MG-Profil inaktiv. Unbekannte Signale bleiben unbewertet.").font(.caption)
+            }
         }
     }
 }

@@ -42,6 +42,7 @@
 		<dict>
 			<key>children</key>
 			<array>
+				<string>00000000000000000000002B</string>
 				<string>000000000000000000000028</string>
 				<string>000000000000000000000014</string>
 				<string>000000000000000000000015</string>
@@ -110,6 +111,7 @@
 				<string>00000000000000000000001E</string>
 				<string>00000000000000000000001F</string>
 				<string>000000000000000000000020</string>
+				<string>00000000000000000000002C</string>
 			</array>
 			<key>isa</key>
 			<string>PBXSourcesBuildPhase</string>
@@ -336,6 +338,24 @@
 			<string>PBXResourcesBuildPhase</string>
 			<key>runOnlyForDeploymentPostprocessing</key>
 			<integer>0</integer>
+		</dict>
+		<key>00000000000000000000002B</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>App/Puffin.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>00000000000000000000002C</key>
+		<dict>
+			<key>fileRef</key>
+			<string>00000000000000000000002B</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 	</dict>
 	<key>rootObject</key>

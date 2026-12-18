@@ -17,34 +17,45 @@ Vor Übernahme oder Weitergabe fremder Teile Rechte klären.
 3. Run drücken, Bluetooth erlauben, Diagnose einschalten, WHOOP suchen und antippen.
    Falls nötig das Band in den Kopplungsmodus versetzen und konkurrierende Verbindungen beenden.
 
-## Grenzen und Gerätetest
+## Gerätebefund und nächste Messung
 
-Unter Linux nur Swift-Syntax und Projektstruktur geprüft. Kein Xcode-Build,
-kein Hardwaretest, kein Nachweis des Betriebs ohne Abo. Auf dem iPhone prüfen:
+Für WG50_r52 / 50.44.1.0 hat der Nutzer Live-Puls 2A37 und FD4B0001 mit
+Schreibkanal 0002 und Notify 0003/04/05/07 bestätigt. Alle neuen Funktionen
+sind auf dieser Firmware unbestätigt. Nur Vordergrund, kein Cloud-Upload.
+Die Tests unter Linux ersetzen keinen iOS-Build.
 
-- Geräteauswahl anhand des Namens oder FD4B. Der Name allein belegt das Modell
-  nicht. FD4B wird als gemeinsame Familie angezeigt. Modell 2A24 und Firmware 2A26
-  separat mit den tatsächlichen Geräteangaben vergleichen. Fehlende Werte bleiben offen.
-- Das Band muss Bluetooth Heart Rate Broadcast (180D/2A37) anbieten. QUWA aktiviert
-  diesen Gerätetransmitter nicht. Falls nötig zuvor in der WHOOP-App aktivieren,
-  sofern verfügbar. Ohne diesen Dienst gibt es in 0.1 keinen Live-Puls.
-  Mit Referenzanzeige vergleichen. Nach 10 Sekunden ohne Messung verschwindet der Wert.
-- Bluetooth abschalten, Verbindung abbrechen und manuell neu verbinden.
-  Berechtigungsverweigerung, fehlende Dienste und Kontaktverlust prüfen.
-- Diagnose zeigt von iOS gemeldete Dienste und Eigenschaften sowie Hex-Vorschauen
-  der abgerufenen Standardwerte. Keine automatische Speicherung, kein Upload.
-  Unbekannte Merkmale werden weder ausgelesen noch abonniert. Keine proprietären
-  Schreibbefehle, keine Uhr-, Firmware- oder Verlaufsänderung. CoreBluetooth
-  aktiviert nur die Standard-Pulsbenachrichtigung.
-- Nur Vordergrundbetrieb. Kein proprietärer Puffin-Handshake, keine MG-Umschaltung.
-  AnalysisProfile.mgReplay ist für spätere lokale Auswertung reserviert.
-  Keine EKG-Auswertung und keine medizinische Interpretation.
+1. Diagnose einschalten und verbinden. 2A37 bleibt unabhängig. 180F/2A19 und
+   2BED werden, falls verfügbar, gelesen bzw. abonniert. Vier FD4B-Kanäle
+   sollten aktiv werden. W0 allein reicht nicht für bestätigte Schreibvorgänge.
+2. Hello manuell senden. Nur Antworten 36/38 mit passender Befehlsnummer,
+   Ursprungssequenz und Ergebnis 1 geben die Folgeabfragen frei. Bei Timeout
+   Diagnose prüfen. Status 2 bedeutet ausstehend. Kein automatischer Fallback.
+3. Akku mit dem Standardwert vergleichen. Speicherbereich abfragen und dann
+   einmal je Verbindung Verlauf anfordern. Die Bandzeit, Seiten, Pulsmarker
+   und K10/R17-Rohwerte sind experimentell. Keine EKG-Interpretation.
+   Ohne Blockbestätigung kann die Übertragung nach einem Block stehen bleiben.
+   Bei Bedarf trennen. Bis 1500 unterschiedliche Verlaufsdatensätze im RAM,
+   keine dauerhafte Synchronisierung. Die Diagnose zeigt die letzten 60
+   Ereignisse mit bis zu 32 Byte je Fragment. Keine sensiblen Logs veröffentlichen.
+4. Schlaffenster manuell festlegen. Angezeigt wird der Median verfügbarer
+   Puls-Kandidaten im Zeitfenster, kein Schlafnachweis. RMSSD verwendet nur
+   2A37-Intervalle (300–2000 ms), verwirft Lücken und ist kein WHOOP-Score.
+   MG bleibt ein reserviertes lokales Analyseprofil ohne eigene Befehle.
 
-## Parser testen
+## Protokoll und Grenzen
 
-Im Ordner iOS auf einem Mac ausführen:
+- NOOP docs/PROTOCOL.md §2.2 und DeviceFamily.swift liefern das Hello (145).
+  Die übrigen Anfragen nutzen Typ 35, fortlaufende Sequenz und Null-Padding.
+  GET_BATTERY_LEVEL (26) und die Deutung der ersten beiden Antwortbytes als
+  Zehntelprozent stammen aus NOOP PostHooks.swift und sind für V5 unbestätigt.
+- [Goose ba9ae02](https://github.com/b-nnett/goose/tree/ba9ae02) ist die
+  in ATTRIBUTION.md genannte 5.0-Referenz. GooseBLEClient.swift und
+  GooseBLEClient+Parsing.swift dokumentieren Bereich (34), Verlauf (22),
+  Seiten und Batterie. Rust/core/src/protocol.rs und export.rs beschreiben
+  Paketstruktur und mögliche Pulsmarker. Header-CRC16 und Nutzdaten-CRC32
+  werden pro Kanal geprüft. Keine Befehle zum Bestätigen, Löschen, Setzen
+  der Uhr, Aktivieren von Rohdatenmodi oder Ändern der Firmware.
 
-    swiftc App/Measurement.swift Tests/main.swift -o /tmp/quwa-tests && /tmp/quwa-tests
+## Tests mit synthetischen Daten
 
-Die synthetischen Testpakete prüfen 8/16-Bit-Puls, Energie, Intervalle,
-fehlenden Kontakt und fehlerhafte Längen. Sie sind keine WHOOP-Gerätemessungen.
+    swiftc App/Measurement.swift App/Puffin.swift Tests/main.swift -o /tmp/quwa-tests && /tmp/quwa-tests
