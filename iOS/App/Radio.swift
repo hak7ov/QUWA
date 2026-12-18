@@ -314,7 +314,7 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
         guard selected === p else { return }
         if let error {
             log("\(c.uuid) \(error.localizedDescription)")
-            if c.uuid == hr { pulse = nil; feed = error.localizedDescription }
+            if c.uuid == hr { rr.receive(nil, at: Date()); pulse = nil; feed = error.localizedDescription }
             return
         }
         guard let data = c.value else { return }
@@ -330,8 +330,9 @@ final class Radio: NSObject, ObservableObject, CBCentralManagerDelegate, CBPerip
             battery = "\(level) % · \(c.uuid.uuidString)"
         } else if c.uuid == hr {
             pulse = Measurement(data)
-            rr.add(pulse?.intervals ?? [], at: Date())
-            last = Date()
+            let received = Date()
+            rr.receive(pulse, at: received)
+            last = received
             feed = pulse == nil ? "Kontakt oder Datenformat prüfen" : "Live · Bluetooth 2A37"
         } else if let key = fields[c.uuid.uuidString], let value = String(data:data, encoding:.utf8) {
             info[key] = value.trimmingCharacters(in: .controlCharacters)

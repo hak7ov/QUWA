@@ -62,26 +62,88 @@ struct V5Stream {
 }
 
 struct IntervalWindow {
-    private(set) var values = [Double]()
-    private var last: Date?
+    struct Reading {
+        let ms: Double
+        let time: Date
+        let count: Int
+        let pairs: Int
+
+        func stale(at now: Date) -> Bool {
+            now.timeIntervalSince(time) >= 30
+        }
+    }
+
+    private struct Entry {
+        let time: Date
+        let ms: Double
+        let followsPrevious: Bool
+    }
+
+    private var entries = [Entry]()
+    private var interrupted = true
+    private(set) var latest: Reading?
+    private(set) var missing = 0
+    private(set) var invalidPackets = 0
+    private(set) var rejected = 0
+    private(set) var accepted = 0
+    private(set) var gaps = 0
+    var lastRR: Date? { entries.last?.time }
+
+    // Only the RR field of 2A37 supplies samples. A missing field breaks
+    // adjacency, but previously measured pairs remain useful.
+    mutating func receive(_ measurement: Measurement?, at time: Date) {
+        guard let measurement else {
+            invalidPackets += 1
+            interrupted = true
+            return
+        }
+        add(measurement.intervals, at: time)
+    }
+
+    private func recent(at time: Date) -> ArraySlice<Entry> {
+        entries.drop(while: { time.timeIntervalSince($0.time) >= 120 })
+    }
+
+    func coverage(at time: Date) -> (count: Int, pairs: Int, sum: Double) {
+        let active = recent(at: time)
+        var sum = 0.0
+        var pairs = 0
+        for (a, b) in zip(active, active.dropFirst()) where b.followsPrevious {
+            let delta = b.ms - a.ms
+            sum += delta * delta
+            pairs += 1
+        }
+        return (active.count, pairs, sum)
+    }
+
     mutating func add(_ ticks: [Int], at time: Date) {
-        if ticks.isEmpty || time.timeIntervalSince(last ?? time) > 5 { values = [] }
-        last = time
+        guard !ticks.isEmpty else {
+            missing += 1
+            interrupted = true
+            return
+        }
+        if let lastRR, time.timeIntervalSince(lastRR) > 5 { interrupted = true }
+        entries = Array(recent(at: time))
+        var newPair = false
         for tick in ticks {
             let ms = Double(tick) * 1000 / 1024
-            guard (300...2000).contains(ms) else { values = []; continue }
-            values.append(ms)
+            guard (300...2000).contains(ms) else {
+                rejected += 1
+                interrupted = true
+                continue
+            }
+            if interrupted && accepted > 0 { gaps += 1 }
+            let connected = !interrupted && !entries.isEmpty
+            entries.append(Entry(time: time, ms: ms, followsPrevious: connected))
+            accepted += 1
+            newPair = newPair || connected
+            interrupted = false
         }
-        values = Array(values.suffix(60))
-    }
-    var rmssd: Double? {
-        guard values.count >= 30 else { return nil }
-        var sum = 0.0
-        for i in 1..<values.count {
-            let delta = values[i] - values[i-1]
-            sum += delta * delta
-        }
-        return sqrt(sum / Double(values.count-1))
+        entries = Array(entries.suffix(60))
+        let stats = coverage(at: time)
+        guard newPair, stats.count >= 30, stats.pairs >= 15 else { return }
+        latest = Reading(ms: sqrt(stats.sum / Double(stats.pairs)), time: time,
+                         count: stats.count, pairs: stats.pairs)
     }
 }
 

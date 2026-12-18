@@ -87,16 +87,30 @@ private struct BandData: View {
         Section("Messwerte") {
             LabeledContent("Akku", value: radio.battery)
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                let current = radio.last.map { context.date.timeIntervalSince($0) < 6 } ?? false
-                VStack(alignment: .leading) {
+                let rr = radio.rr
+                let stats = rr.coverage(at: context.date)
+                VStack(alignment: .leading, spacing: 6) {
                     Text("HRV · RMSSD aus 2A37")
-                    if current, let value = radio.rr.rmssd {
-                        Text("\(value, specifier: "%.1f") ms · \(radio.rr.values.count) Intervalle")
+                    if let reading = rr.latest {
+                        Text("\(reading.ms, specifier: "%.1f") ms")
+                            .font(.title2.monospacedDigit())
+                        Text("Letzter Wert · \(reading.time.formatted(date: .numeric, time: .standard))")
+                        if reading.stale(at: context.date) {
+                            Label("Veraltet", systemImage: "clock.badge.exclamationmark")
+                                .foregroundStyle(.orange)
+                        }
+                        Text("Messung · \(reading.count) RR · \(reading.pairs) Paare").font(.caption)
                     } else {
-                        Text("Warte auf Intervalle · \(current ? radio.rr.values.count : 0)/30")
+                        Text("Warte auf 30 RR-Intervalle und 15 zusammenhängende Paare")
                     }
-                    Text("Lokale Schätzung aus 30–60 Pulsintervallen. Verfügbarkeit unbestätigt.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Fenster · \(stats.count)/60 RR · \(stats.pairs) Paare")
+                    Text("Max. 120 s · nur empfangene RR-Intervalle").font(.caption)
+                    if radio.diagnosis {
+                        Text("RR gültig \(rr.accepted) · verworfen \(rr.rejected)\nPakete ohne RR \(rr.missing) · ungültig \(rr.invalidPackets)\nLücken vor neuen RR \(rr.gaps)")
+                        if let last = rr.lastRR {
+                            Text("Letztes RR · \(last.formatted(date: .numeric, time: .standard))")
+                        }
+                    }
                 }
             }
         }

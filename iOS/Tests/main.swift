@@ -37,9 +37,43 @@ precondition(Reply(answer,request:.range,sequence:4) == nil)
 var window = IntervalWindow()
 let now = Date()
 window.add((0..<30).map { $0 % 2 == 0 ? 1024 : 512 }, at: now)
-precondition(window.rmssd == 500)
-window.add([900], at: now.addingTimeInterval(6))
-precondition(window.rmssd == nil)
+precondition(window.latest?.ms == 500 && window.latest?.pairs == 29)
+let pulseOnly = Measurement(Data([0,72]))
+for second in 1...6 {
+    window.receive(pulseOnly, at: now.addingTimeInterval(Double(second)))
+}
+precondition(window.coverage(at: now.addingTimeInterval(6)).count == 30)
+precondition(window.missing == 6 && window.latest?.time == now)
+window.receive(nil, at: now.addingTimeInterval(7))
+window.add([900], at: now.addingTimeInterval(8))
+precondition(window.latest?.time == now && window.invalidPackets == 1)
+window.add([900,0,500,500], at: now.addingTimeInterval(9))
+precondition(window.gaps == 2 && window.rejected == 1)
+precondition(window.latest?.pairs == 31)
+precondition(abs(window.latest!.ms - sqrt(29.0 * 250000 / 31)) < 0.00001)
+precondition(!window.latest!.stale(at: now.addingTimeInterval(38)))
+precondition(window.latest!.stale(at: now.addingTimeInterval(39)))
+precondition(window.coverage(at: now.addingTimeInterval(130)).count == 0)
+window.add([900], at: now.addingTimeInterval(131))
+precondition(window.latest?.time == now.addingTimeInterval(9))
+
+var rolling = IntervalWindow()
+for i in 0..<90 {
+    rolling.receive(Measurement(Data([16,75,0,4])), at: now.addingTimeInterval(Double(i)))
+    if i == 28 { precondition(rolling.latest == nil) }
+    if i == 29 { precondition(rolling.latest?.ms == 0) }
+}
+precondition(rolling.latest?.count == 60 && rolling.latest?.pairs == 59)
+rolling.add([512], at: now.addingTimeInterval(95))
+precondition(rolling.coverage(at: now.addingTimeInterval(95)).pairs == 58)
+precondition(rolling.latest?.time == now.addingTimeInterval(89))
+var sparse = IntervalWindow()
+for _ in 0..<60 {
+    sparse.receive(pulseOnly, at: now)
+    sparse.receive(Measurement(Data([16,60,0,3])), at: now)
+}
+precondition(sparse.accepted == 60 && sparse.latest == nil)
+print("QUWA RR continuity tests passed")
 var packet = [UInt8](repeating:0,count:28)
 packet[0] = 47
 packet[1] = 7

@@ -39,7 +39,7 @@ Die Tests unter Linux ersetzen keinen iOS-Build.
    Ereignisse mit bis zu 32 Byte je Fragment. Keine sensiblen Logs veröffentlichen.
 4. Schlaffenster manuell festlegen. Angezeigt wird der Median verfügbarer
    Puls-Kandidaten im Zeitfenster, kein Schlafnachweis. RMSSD verwendet nur
-   2A37-Intervalle (300–2000 ms), verwirft Lücken und ist kein WHOOP-Score.
+   2A37-Intervalle (300–2000 ms) und ist kein WHOOP-Score.
    MG bleibt ein reserviertes lokales Analyseprofil ohne eigene Befehle.
 
 ## Protokoll und Grenzen
@@ -59,3 +59,20 @@ Die Tests unter Linux ersetzen keinen iOS-Build.
 ## Tests mit synthetischen Daten
 
     swiftc App/Measurement.swift App/Puffin.swift Tests/main.swift -o /tmp/quwa-tests && /tmp/quwa-tests
+
+## RR und RMSSD prüfen
+
+Nur das RR-Feld von 2A37 liefert Daten (Ticks × 1000/1024 ms).
+Das Fenster umfasst bis zu 60 gültige Intervalle der letzten 120 Sekunden.
+Leere oder fehlerhafte Pakete, verworfene RR und Pausen über fünf Sekunden
+unterbrechen die Paarbildung. Zwischen den Segmenten wird keine Differenz
+gebildet. RMSSD ist die Wurzel aus der Summe der quadrierten Differenzen
+geteilt durch die Zahl der zulässigen Paare. Mindestens 30 Intervalle,
+15 Paare und ein neues Paar sind für eine Aktualisierung erforderlich.
+Die Grenzen sind technische Annahmen, keine klinisch validierten Kriterien.
+
+Gerätetest mit Diagnose: Nach der ersten Anzeige bei ausbleibenden RR
+prüfen, dass der Empfangszeitstempel der letzten Berechnung trotz laufendem
+Puls gleich bleibt. Nach 30 Sekunden erscheint „Veraltet“. Auch wenn das
+Fenster leerläuft, bleibt der letzte Wert bis zur Trennung erhalten.
+Nach Wiederaufnahme dürfen Lücken keine künstlichen HRV-Spitzen erzeugen.
